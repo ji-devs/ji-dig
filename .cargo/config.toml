@@ -1,0 +1,11 @@
+# WebGPU is still an unstable API in web-sys; getrandom needs its browser backend.
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "--cfg=web_sys_unstable_apis",
+    "--cfg=getrandom_backend=\"wasm_js\"",
+    "-C",
+    "target-feature=+simd128",
+]
+
+[target.'cfg(not(target_arch = "wasm32"))']
+rustflags = ["--cfg=web_sys_unstable_apis"]

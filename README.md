@@ -1,14 +1,38 @@
-# ji-dig
+# JI Dig
 
-A [three.js](https://threejs.org) project, built with Vite and TypeScript.
+Walk through the desert, follow the broken pottery, and dig up finds from
+Ancient Israel. Live at <https://ji-devs.github.io/ji-dig/>.
 
-Live: https://ji-devs.github.io/ji-dig/
+Written in Rust on [awsm-renderer](https://github.com/awsm-fun/awsm-renderer).
+It needs a browser with WebGPU.
+
+## Run it
+
+You need Rust and [Trunk](https://trunkrs.dev).
 
 ```sh
-npm install
-npm run dev      # local dev server
-npm run build    # type-check and build to dist/
-npm run preview  # serve the production build
+./renderer-patch/fetch.sh   # once
+trunk serve --release       # http://127.0.0.1:9010/
+cargo test
 ```
 
-Every push to `main` deploys to GitHub Pages.
+Add `?lite` or `?full` to the address to pick the graphics level, and
+`?reset` to forget stored settings.
+
+Pushing to `main` deploys to GitHub Pages.
+
+## How it works
+
+- `page.rs` runs on the page: input, HUD, settings, and automatic resolution
+  (from awsm-renderer-kit). `game.rs` runs in a worker: the game and renderer.
+- `sand.rs` and `shaders/sim.wgsl` simulate the sand on the GPU in 2.5 cm cells,
+  9.6 m around the player. Loose sand slides until it rests at about 32 degrees;
+  packed sand stands steeper. The latest 51 m around the player are remembered.
+- `terrain.rs`, `shaders/bake.wgsl` and `shaders/terrain_vertex.wgsl` draw the
+  ground as nested rings, finest near the player.
+- `dunes.rs` and `shaders/dunes.wgsl` are the same landscape for CPU and GPU:
+  change them together.
+- `artifacts.rs` holds the finds and their texts.
+
+`renderer-patch/` adds textures that compute shaders can write to the renderer,
+until a renderer release has them.

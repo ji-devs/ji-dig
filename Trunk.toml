@@ -1,0 +1,8 @@
+[build]
+dist = "dist"
+
+[watch]
+watch = ["src", "index.html", "style.css", "Cargo.toml"]
+
+[serve]
+port = 9010

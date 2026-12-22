@@ -2,11 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>JI Dig</title>
     <link rel="icon" href="data:," />
+    <link data-trunk rel="css" href="style.css" />
+    <link data-trunk rel="rust" data-wasm-opt="z" />
   </head>
   <body>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="loading">
+      <h1>JI Dig</h1>
+      <p id="loading-line">Loading…</p>
+    </div>
   </body>
 </html>

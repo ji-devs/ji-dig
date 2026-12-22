@@ -1,25 +1,17 @@
-# Node
-node_modules/
-*.tgz
-.npm
-.eslintcache
-*.tsbuildinfo
-
 # Build output
+target/
 dist/
-dist-ssr/
-.vite/
-coverage/
+
+# Fetched by renderer-patch/fetch.sh
+vendor/
 
 # Logs
-logs/
 *.log
 
 # Environment
 .env
 .env.*
 !.env.example
-*.local
 
 # macOS
 .DS_Store
