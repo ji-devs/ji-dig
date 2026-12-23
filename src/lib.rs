@@ -3,8 +3,10 @@
 //! (`protocol`) and share no memory, so any static host can serve this.
 
 mod artifacts;
+mod audio;
 mod bootstrap;
 mod dunes;
+mod dust;
 mod finds;
 mod game;
 mod gpu;

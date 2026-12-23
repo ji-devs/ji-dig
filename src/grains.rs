@@ -9,9 +9,9 @@ use glam::{Quat, Vec2, Vec3};
 use crate::gpu::{OrJs, Result};
 use crate::materials::Materials;
 use crate::props;
-use crate::sand::Sand;
+use crate::sand::{Op, OpKind, Sand};
 
-const MAX: usize = 600;
+const MAX: usize = 2600;
 const GONE: Transform = Transform {
     translation: Vec3::ZERO,
     rotation: Quat::IDENTITY,
@@ -24,6 +24,8 @@ struct Grain {
     velocity: Vec3,
     size: f32,
     life: f32,
+    /// Cubic metres of sand it stands for, added to the ground where it lands.
+    volume: f32,
 }
 
 pub struct Grains {
@@ -32,6 +34,8 @@ pub struct Grains {
     next: usize,
     transforms: Vec<Transform>,
     flying: bool,
+    /// Sand that has landed since it was last asked for.
+    landed: f32,
 }
 
 impl Grains {
@@ -53,15 +57,20 @@ impl Grains {
             next: 0,
             transforms,
             flying: false,
+            landed: 0.0,
         })
     }
 
-    pub fn throw(&mut self, position: Vec3, velocity: Vec3, size: f32) {
-        self.grains[self.next] = Grain { position, velocity, size, life: 1.6 };
+    pub fn take_landed(&mut self) -> f32 {
+        std::mem::take(&mut self.landed)
+    }
+
+    pub fn throw(&mut self, position: Vec3, velocity: Vec3, size: f32, volume: f32) {
+        self.grains[self.next] = Grain { position, velocity, size, life: 2.0, volume };
         self.next = (self.next + 1) % MAX;
     }
 
-    pub fn update(&mut self, renderer: &mut AwsmRenderer, dt: f32, sand: &Sand) -> Result<()> {
+    pub fn update(&mut self, renderer: &mut AwsmRenderer, dt: f32, sand: &mut Sand) -> Result<()> {
         let mut flying = false;
         for (grain, transform) in self.grains.iter_mut().zip(&mut self.transforms) {
             if grain.life <= 0.0 {
@@ -71,17 +80,31 @@ impl Grains {
             grain.life -= dt;
             grain.velocity.y -= 9.8 * dt;
             grain.position += grain.velocity * dt;
-            let ground = sand.height(Vec2::new(grain.position.x, grain.position.z));
-            if grain.velocity.y < 0.0 && grain.position.y < ground {
+            let at = Vec2::new(grain.position.x, grain.position.z);
+            if grain.velocity.y < 0.0 && grain.position.y < sand.height(at) {
                 grain.life = 0.0;
+                if grain.volume > 0.0 {
+                    // Spread out by the way it was flying
+                    let run = Vec2::new(grain.velocity.x, grain.velocity.z);
+                    let radius = (grain.volume * 60.0).cbrt().clamp(0.05, 0.2);
+                    sand.push(Op {
+                        kind: OpKind::Deposit,
+                        pos: at,
+                        dir: run.normalize_or(Vec2::X),
+                        radius,
+                        amount: grain.volume * 3.0 / (std::f32::consts::PI * radius * radius * 1.18),
+                    });
+                    self.landed += grain.volume;
+                }
                 *transform = GONE;
                 continue;
             }
             flying = true;
             *transform = Transform {
                 translation: grain.position,
-                rotation: Quat::from_rotation_y(grain.life * 9.0 + grain.size * 900.0),
-                scale: Vec3::splat(grain.size),
+                // Drawn out along its path, the way a camera would see it
+                rotation: Quat::from_rotation_arc(Vec3::Z, grain.velocity.normalize_or(Vec3::Z)),
+                scale: Vec3::new(1.0, 1.0, 1.0 + 0.8 * grain.velocity.length()) * grain.size,
             };
         }
         if flying != self.flying {

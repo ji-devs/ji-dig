@@ -17,10 +17,10 @@ use crate::dunes::dune_height;
 use crate::gpu::{buffer, fill, float, whole, OrJs, Program, Result, Slot, Words, DUNES_WGSL};
 
 /// Metres per sand cell.
-pub const CELL: f32 = 0.025;
+pub const CELL: f32 = 0.02;
 /// Cells per side of the simulated window (9.6 m).
-const SIM: i32 = 384;
-/// Cells per side of the remembered area (51 m). A power of two.
+const SIM: i32 = 480;
+/// Cells per side of the remembered area (41 m). A power of two.
 pub const WORLD: i32 = 2048;
 /// The windows move in jumps of this many cells.
 const SIM_SNAP: i32 = 16;
@@ -29,7 +29,7 @@ const WORLD_SNAP: i32 = 128;
 const MAX_OPS: usize = 64;
 const OP_BYTES: usize = 32;
 /// Sand comes to rest well within this many seconds.
-const SETTLE_SECONDS: f32 = 3.0;
+const SETTLE_SECONDS: f32 = 4.0;
 const MAX_STEPS: i32 = 16;
 
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +73,7 @@ struct Pipelines {
     load_sand: GpuComputePipeline,
     apply_ops: GpuComputePipeline,
     slide: GpuComputePipeline,
+    slide_wide: GpuComputePipeline,
     store_sand: GpuComputePipeline,
 }
 
@@ -119,9 +120,11 @@ impl Sand {
             Slot::Read,
             Slot::Write,
         ];
-        let entries = ["forget", "load_base", "load_sand", "apply_ops", "slide", "store_sand"];
+        let entries = [
+            "forget", "load_base", "load_sand", "apply_ops", "slide", "slide_wide", "store_sand",
+        ];
         let (program, pipelines) = Program::new(gpu, "Sand", &source, slots, entries).await?;
-        let [forget, load_base, load_sand, apply_ops, slide, store_sand] = pipelines;
+        let [forget, load_base, load_sand, apply_ops, slide, slide_wide, store_sand] = pipelines;
 
         let cells = (SIM * SIM) as usize;
         let storage = || BufferUsage::new().with_storage();
@@ -130,7 +133,7 @@ impl Sand {
         let world = make("Sand world", (WORLD * WORLD) as usize * 4, storage())?;
         let a = make("Sand A", cells * 8, storage())?;
         let b = make("Sand B", cells * 8, storage())?;
-        let base = make("Sand base", cells * 4, storage())?;
+        let base = make("Sand base", cells * 8, storage())?;
         let op_buffer = make("Sand ops", MAX_OPS * OP_BYTES, storage().with_copy_dst())?;
         let result = make("Sand result", cells * 4, storage().with_copy_src())?;
         let bind = |front, back| {
@@ -160,7 +163,15 @@ impl Sand {
 
         Ok(Self {
             gpu: gpu.clone(),
-            pipelines: Pipelines { forget, load_base, load_sand, apply_ops, slide, store_sand },
+            pipelines: Pipelines {
+                forget,
+                load_base,
+                load_sand,
+                apply_ops,
+                slide,
+                slide_wide,
+                store_sand,
+            },
             binds,
             uniforms,
             op_buffer,
@@ -284,7 +295,9 @@ impl Sand {
                 run(&self.pipelines.apply_ops, 0, SIM / 8)?;
             }
             for step in 0..steps {
-                run(&self.pipelines.slide, step as usize % 2, SIM / 8)?;
+                let pipelines = [&self.pipelines.slide, &self.pipelines.slide_wide];
+                let side = step as usize % 2;
+                run(pipelines[side], side, SIM / 8)?;
             }
             run(&self.pipelines.store_sand, 0, SIM / 8)?;
             pass.end();

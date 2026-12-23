@@ -8,6 +8,7 @@ use std::rc::Rc;
 use awsm_renderer::camera::CameraParams;
 use awsm_renderer::core::renderer::{AwsmRendererWebGpuBuilder, DeviceRequestLimits};
 use awsm_renderer::lights::{Light, LightKey};
+use awsm_renderer::post_process::PostProcessing;
 use awsm_renderer::shadows::light_shadow::{LightShadowParams, MeshShadowFlags};
 use awsm_renderer::transforms::{Transform, TransformKey};
 use awsm_renderer::web_global::{navigator_gpu, request_animation_frame};
@@ -23,17 +24,18 @@ use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use wasm_bindgen::prelude::*;
 use web_sys::{DedicatedWorkerGlobalScope, MessageEvent, OffscreenCanvas};
 
+use crate::dust::Dust;
 use crate::finds::Finds;
 use crate::gpu::{OrJs, Result};
 use crate::grains::Grains;
 use crate::materials::{sun_direction, Materials};
 use crate::player::Player;
 use crate::props;
-use crate::protocol::{Controls, ToGame, ToPage};
+use crate::protocol::{Controls, Sound, ToGame, ToPage};
 use crate::rng::Rng;
 use crate::sand::Sand;
 use crate::terrain::Terrain;
-use crate::tools::{Look, Toolbelt};
+use crate::tools::{Look, Toolbelt, World};
 
 const FIELD_OF_VIEW: f32 = 1.2;
 const SKY_RADIUS: f32 = 1500.0;
@@ -73,6 +75,9 @@ struct Game {
     player: Player,
     tools: Toolbelt,
     grains: Grains,
+    dust: Dust,
+    /// Sand landing lately, for its sound.
+    patter: f32,
     finds: Finds,
     sun: LightKey,
     sky: TransformKey,
@@ -95,6 +100,7 @@ async fn run(canvas: OffscreenCanvas, mode: AaMode, lite: bool) -> Result<()> {
     progress("Starting the renderer…");
     let renderer = AwsmRendererBuilder::new(gpu)
         .with_anti_aliasing(mode.to_anti_aliasing())
+        .with_post_processing(picture(lite))
         .with_logging(stats_logging())
         .build()
         .await
@@ -112,6 +118,7 @@ impl Game {
         let mut terrain = Terrain::new(&mut renderer, &materials)?;
         let finds = Finds::new(&mut renderer, &materials, &mut rng)?;
         let grains = Grains::new(&mut renderer, &materials)?;
+        let dust = Dust::new(&mut renderer, &materials)?;
         let tools = Toolbelt::new(&mut renderer, &materials, rng)?;
 
         let sky = renderer.transforms.insert(sky_transform(Vec3::ZERO), None);
@@ -147,12 +154,13 @@ impl Game {
         terrain.prepare(&renderer, &sand).await?;
         sand.steps_per_second = steps_per_second(lite);
         let player = Player::new(&sand);
-        Ok(Self { renderer, sand, terrain, player, tools, grains, finds, sun, sky })
+        Ok(Self { renderer, sand, terrain, player, tools, grains, dust, patter: 0.0, finds, sun, sky })
     }
 
     /// Everything but the drawing itself.
     fn update(&mut self, dt: f32, controls: &Controls, aspect: f32) -> Result<()> {
-        self.player.update(dt, controls, &mut self.sand);
+        let mut sounds = Vec::new();
+        self.player.update(dt, controls, self.tools.kneels(), &mut self.sand, &mut sounds);
         let rotation = Quat::from_euler(EulerRot::YXZ, controls.yaw, controls.pitch, 0.0);
         let look = Look { eye: self.player.eye(), rotation, yaw: controls.yaw, aspect };
         self.tools.update(
@@ -161,10 +169,26 @@ impl Game {
             controls,
             look,
             self.player.sway(),
-            &mut self.sand,
-            &mut self.grains,
+            &mut World {
+                sand: &mut self.sand,
+                grains: &mut self.grains,
+                dust: &mut self.dust,
+                sounds: &mut sounds,
+            },
         )?;
-        self.grains.update(&mut self.renderer, dt, &self.sand)?;
+        self.grains.update(&mut self.renderer, dt, &mut self.sand)?;
+        let rotation = rotation * self.tools.kick();
+        self.dust.update(&mut self.renderer, dt, rotation)?;
+        // One long patter per throw, not a sound per clump
+        let landed = self.grains.take_landed();
+        if landed > 0.0 && self.patter <= 0.0 {
+            sounds.push((Sound::Land, (landed * 2500.0).sqrt().clamp(0.15, 1.0)));
+            self.patter = 0.12;
+        }
+        self.patter -= dt;
+        for (sound, power) in sounds {
+            post(&ToPage::Sound { sound, power });
+        }
         let ground = self.ground();
         for found in self.finds.update(&mut self.renderer, ground, &self.sand)? {
             post(&found);
@@ -209,8 +233,20 @@ impl Game {
         self.renderer
             .set_light_shadow_params(self.sun, sun_shadow(lite))
             .or_js("sun")?;
+        self.renderer.set_post_processing(picture(lite)).await.or_js("graphics")?;
         self.renderer.commit_load(|_| {}).await.or_js("graphics")?;
         Ok(())
+    }
+}
+
+/// A soft glow around the sun and the brightest sand.
+fn picture(lite: bool) -> PostProcessing {
+    PostProcessing {
+        bloom: !lite,
+        bloom_threshold: 1.1,
+        bloom_knee: 0.6,
+        bloom_intensity: 0.16,
+        ..Default::default()
     }
 }
 

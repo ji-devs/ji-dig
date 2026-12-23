@@ -3,10 +3,12 @@ use std::f32::consts::{PI, TAU};
 use glam::{Vec2, Vec3};
 
 use crate::dunes::smoothstep;
-use crate::protocol::Controls;
+use crate::protocol::{Controls, Sound};
 use crate::sand::{Op, OpKind, Sand};
 
 const EYE: f32 = 1.65;
+/// How much lower the eyes are when kneeling.
+const KNEEL: f32 = 0.6;
 const WALK: f32 = 2.6;
 const RUN: f32 = 6.0;
 const STRIDE: f32 = 0.78;
@@ -22,6 +24,7 @@ pub struct Player {
     walked: f32,
     bob: f32,
     steps: i32,
+    kneel: f32,
 }
 
 impl Player {
@@ -35,12 +38,13 @@ impl Player {
             walked: 0.0,
             bob: 0.0,
             steps: 0,
+            kneel: 0.0,
         }
     }
 
     pub fn eye(&self) -> Vec3 {
         let dip = (0.5 - 0.5 * (self.walked * TAU).cos()) * 0.022 * self.bob;
-        self.position + Vec3::Y * (EYE - dip)
+        self.position + Vec3::Y * (EYE - dip - KNEEL * self.kneel)
     }
 
     /// Walking cycle and strength (0..1), for swaying the held tool.
@@ -48,7 +52,11 @@ impl Player {
         (self.walked * PI, self.bob)
     }
 
-    pub fn update(&mut self, dt: f32, controls: &Controls, sand: &mut Sand) {
+    pub fn update(&mut self, dt: f32, controls: &Controls, kneel: bool, sand: &mut Sand, sounds: &mut Vec<(Sound, f32)>) {
+        let pace = Vec2::new(self.velocity.x, self.velocity.z).length();
+        let down = if kneel { 1.0 - smoothstep(0.5, 1.8, pace) } else { 0.0 };
+        self.kneel += (down - self.kneel) * (1.0 - (-dt * 6.0).exp());
+
         let (sin, cos) = controls.yaw.sin_cos();
         let dir = Vec2::new(
             controls.move_x * cos - controls.move_y * sin,
@@ -81,11 +89,11 @@ impl Player {
         }
         if self.grounded {
             self.position.y = self.ground;
-            self.walk(dt, sand);
+            self.walk(dt, sand, sounds);
         }
     }
 
-    fn walk(&mut self, dt: f32, sand: &mut Sand) {
+    fn walk(&mut self, dt: f32, sand: &mut Sand, sounds: &mut Vec<(Sound, f32)>) {
         let velocity = Vec2::new(self.velocity.x, self.velocity.z);
         let pace = velocity.length();
         // Running takes longer steps, not just faster ones
@@ -97,6 +105,7 @@ impl Player {
             return;
         }
         self.steps = step;
+        sounds.push((Sound::Step, 0.6 + 0.4 * smoothstep(WALK, RUN, pace)));
         let forward = velocity / pace;
         let side = forward.perp() * if step % 2 == 0 { 0.12 } else { -0.12 };
         let foot = Vec2::new(self.position.x, self.position.z) + side;

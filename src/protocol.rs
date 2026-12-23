@@ -25,11 +25,25 @@ pub enum ToGame {
     Lite { on: bool },
 }
 
+/// What there is to hear.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Sound {
+    Stab,
+    Scrape,
+    Toss,
+    Land,
+    Brush,
+    Step,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "to_page", rename_all = "kebab-case")]
 pub enum ToPage {
     Progress { message: String },
     Ready,
     Error { message: String },
+    /// `power`: about 1 for the shovel, less for smaller movements.
+    Sound { sound: Sound, power: f32 },
     Found { artifact: usize, is_new: bool, total: usize },
 }

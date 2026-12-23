@@ -10,6 +10,8 @@ type Paint = [f32; 4];
 
 const WOOD: Paint = [0.17, 0.095, 0.05, 0.0];
 const STEEL: Paint = [0.30, 0.32, 0.34, 1.0];
+/// Loose sand: shaded with grains (see prop_material.wgsl).
+const SAND: Paint = [0.72, 0.52, 0.32, 2.0];
 const BRISTLE: Paint = [0.55, 0.40, 0.20, 0.0];
 
 #[derive(Default)]
@@ -17,6 +19,7 @@ pub struct Model {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
+    uvs: Vec<[f32; 2]>,
     indices: Vec<u32>,
 }
 
@@ -26,6 +29,7 @@ impl Model {
         self.positions.extend(corners.map(|c| c.to_array()));
         self.normals.extend(normals.map(|n| n.normalize_or(Vec3::Y).to_array()));
         self.colors.extend([paint; 4]);
+        self.uvs.extend([[0.0; 2]; 4]);
         self.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
     }
 
@@ -102,9 +106,9 @@ impl Model {
     pub fn mesh(self) -> RawMeshData {
         RawMeshData {
             tangents: Some(vec![[1.0, 0.0, 0.0, 1.0]; self.positions.len()]),
-            uv_sets: vec![vec![[0.0, 0.0]; self.positions.len()]],
+            uv_sets: vec![self.uvs],
             normals: Some(self.normals),
-            colors: Some(self.colors),
+            colors: (!self.colors.is_empty()).then_some(self.colors),
             positions: self.positions,
             indices: self.indices,
             skin: None,
@@ -117,7 +121,7 @@ impl Model {
 
 pub fn shovel() -> Model {
     let mut m = Model::default();
-    m.rod(&[(0.42, 0.018), (-0.36, 0.016)], WOOD);
+    m.rod(&[(0.72, 0.018), (-0.36, 0.016)], WOOD);
     m.rod(&[(-0.32, 0.021), (-0.44, 0.019), (-0.52, 0.009)], STEEL);
     m.blade(0.2, 0.29, -0.45, 0.5, 0.028);
     m
@@ -173,10 +177,54 @@ pub fn sherd(variant: usize) -> Model {
     m
 }
 
+/// A lumpy heap of sand, 1 unit in radius and height, lying on y = 0.
+pub fn heap() -> Model {
+    const RINGS: usize = 12;
+    const SIDES: usize = 28;
+    let point = |ring: usize, side: usize| {
+        let angle = (side % SIDES) as f32 / SIDES as f32 * TAU;
+        let r = ring as f32 / RINGS as f32;
+        let wave = |k: f32, shift: f32| (angle * k + shift).sin();
+        let edge = 1.0 + 0.07 * wave(3.0, 0.4) + 0.05 * wave(5.0, 2.0);
+        let lump = 1.0 + 0.10 * wave(2.0, 1.0 + r * 3.0) + 0.06 * wave(5.0, r * 7.0);
+        let y = (1.0 - r * r).powf(1.35) * (1.0 + (lump - 1.0) * r.min(0.6) * 1.6);
+        Vec3::new(angle.cos() * r * edge, y, angle.sin() * r * edge)
+    };
+    let normal = |ring: usize, side: usize| {
+        let out = point((ring + 1).min(RINGS), side) - point(ring.saturating_sub(1), side);
+        let around = point(ring.max(1), side + 1) - point(ring.max(1), side + SIDES - 1);
+        if ring == 0 { Vec3::Y } else { around.cross(out).normalize_or(Vec3::Y) }
+    };
+    let mut m = Model::default();
+    for ring in 0..RINGS {
+        for side in 0..SIDES {
+            let at = [(ring, side), (ring, side + 1), (ring + 1, side + 1), (ring + 1, side)];
+            let corners = at.map(|(r, s)| point(r, s));
+            m.quad(corners, at.map(|(r, s)| normal(r, s)), SAND);
+            let first = m.uvs.len() - 4;
+            for (uv, corner) in m.uvs[first..].iter_mut().zip(corners) {
+                *uv = [corner.x, corner.z];
+            }
+        }
+    }
+    m
+}
+
+/// A unit square facing +Z. Without vertex colours: in the transparent pass,
+/// awsm-renderer 0.48 mixes up colours and UVs on meshes that have both.
+pub fn billboard() -> Model {
+    let mut m = Model::default();
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0f32)];
+    m.flat(corners.map(|(x, y)| Vec3::new(x, y, 0.0) * 0.5), [1.0; 4]);
+    m.uvs = corners.map(|(x, y)| [x * 0.5 + 0.5, y * 0.5 + 0.5]).to_vec();
+    m.colors.clear();
+    m
+}
+
 /// One flying clump of sand, about 1 unit wide.
 pub fn grain() -> Model {
     let mut m = Model::default();
-    let paint = [1.0, 0.72, 0.43, 0.0];
+    let paint = SAND;
     for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0f32)] {
         for sy in [1.0, -1.0f32] {
             let (x, y, z) = (Vec3::X * sx * 0.5, Vec3::Y * sy * 0.4, Vec3::Z * sz * 0.5);

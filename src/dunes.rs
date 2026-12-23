@@ -49,8 +49,9 @@ pub fn dune_height(p: Vec2) -> f32 {
     let dunes = ridge * ridge * ridge * 8.0;
     let swell = noise(w / Vec2::new(38.0, 30.0), 4) * 1.6;
     let bumps = noise(p / Vec2::new(7.0, 6.0), 5) * 0.14;
-    let open = 0.2 + 0.8 * smoothstep(15.0, 90.0, p.length());
-    (dunes + swell) * open + bumps
+    let hummocks = noise(p / Vec2::new(1.9, 1.4), 6) * 0.017;
+    let open = 0.34 + 0.66 * smoothstep(10.0, 60.0, p.length());
+    (dunes + swell) * open + bumps + hummocks
 }
 
 #[cfg(test)]

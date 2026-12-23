@@ -24,9 +24,13 @@ Pushing to `main` deploys to GitHub Pages.
 
 - `page.rs` runs on the page: input, HUD, settings, and automatic resolution
   (from awsm-renderer-kit). `game.rs` runs in a worker: the game and renderer.
-- `sand.rs` and `shaders/sim.wgsl` simulate the sand on the GPU in 2.5 cm cells,
+- `sand.rs` and `shaders/sim.wgsl` simulate the sand on the GPU in 2 cm cells,
   9.6 m around the player. Loose sand slides until it rests at about 32 degrees;
-  packed sand stands steeper. The latest 51 m around the player are remembered.
+  packed sand stands steeper. The latest 41 m around the player are remembered.
+- `tools.rs` moves the tools: a stroke cuts the sand, carries it and throws it.
+  `grains.rs` are the flying grains; some carry the dug sand and add it to the
+  ground where they land. `dust.rs` draws the dust.
+- `audio.rs` makes all sounds from filtered noise, so there are no sound files.
 - `terrain.rs`, `shaders/bake.wgsl` and `shaders/terrain_vertex.wgsl` draw the
   ground as nested rings, finest near the player.
 - `dunes.rs` and `shaders/dunes.wgsl` are the same landscape for CPU and GPU:

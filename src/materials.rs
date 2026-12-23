@@ -36,6 +36,7 @@ pub struct Materials {
     sand: MaterialShaderId,
     pub prop: MaterialKey,
     pub sky: MaterialKey,
+    dust: MaterialShaderId,
 }
 
 impl Materials {
@@ -76,11 +77,29 @@ impl Materials {
             None,
             true,
         )?;
+        let number = |name: &str| UniformFieldRuntime { name: name.into(), ty: FieldType::F32 };
+        let dust = register(
+            renderer,
+            "dust",
+            MaterialLayout {
+                uniforms: vec![number("fade"), number("seed")],
+                ..MaterialLayout::default()
+            },
+            include_str!("shaders/dust_material.wgsl"),
+            None,
+            true,
+        )?;
         Ok(Self {
             sand,
-            prop: instance(renderer, prop, true, vec![], vec![]),
-            sky: instance(renderer, sky, true, vec![], vec![]),
+            dust,
+            prop: instance(renderer, prop, MaterialAlphaMode::Opaque, true, vec![], vec![]),
+            sky: instance(renderer, sky, MaterialAlphaMode::Opaque, true, vec![], vec![]),
         })
+    }
+
+    pub fn dust(&self, renderer: &mut AwsmRenderer, seed: f32) -> MaterialKey {
+        let values = vec![UniformValue::F32(0.0), UniformValue::F32(seed)];
+        instance(renderer, self.dust, MaterialAlphaMode::Blend, true, values, vec![])
     }
 
     pub fn sand(
@@ -93,20 +112,21 @@ impl Materials {
         let textures = textures
             .map(|texture| Some(DynamicTextureBinding::Pooled { texture, sampler }))
             .to_vec();
-        instance(renderer, self.sand, false, vec![UniformValue::F32(cell)], textures)
+        instance(renderer, self.sand, MaterialAlphaMode::Opaque, false, vec![UniformValue::F32(cell)], textures)
     }
 }
 
 fn instance(
     renderer: &mut AwsmRenderer,
     shader_id: MaterialShaderId,
+    alpha_mode: MaterialAlphaMode,
     double_sided: bool,
     values: Vec<UniformValue>,
     textures: Vec<Option<DynamicTextureBinding>>,
 ) -> MaterialKey {
     let material = Material::Custom(Box::new(DynamicMaterial {
         shader_id,
-        alpha_mode: MaterialAlphaMode::Opaque,
+        alpha_mode,
         double_sided,
         uniform_overridden: vec![true; values.len()],
         values,
@@ -140,7 +160,7 @@ fn register(
     renderer
         .register_material(MaterialRegistration {
             name: name.into(),
-            alpha_mode: MaterialAlphaMode::Opaque,
+            alpha_mode: if name == "dust" { MaterialAlphaMode::Blend } else { MaterialAlphaMode::Opaque },
             double_sided,
             layout_hash: hash(&format!("{layout:?}")),
             wgsl_hash: hash(&format!("{wgsl_helpers}{wgsl_fragment}{wgsl_vertex:?}")),
