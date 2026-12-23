@@ -4,6 +4,7 @@
 
 mod artifacts;
 mod audio;
+mod birds;
 mod bootstrap;
 mod dunes;
 mod dust;

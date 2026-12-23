@@ -1,5 +1,6 @@
 //! The held tool: aiming, and digging strokes. A stroke is one movement of the
-//! tool through the world: it drives into the sand, loads, lifts and throws.
+//! tool through the world: it drives into the sand, loads, lifts, carries the
+//! load to the heap and pours it out.
 //! What it cuts is what it carries, and what it carries is what lands.
 
 use std::f32::consts::{PI, TAU};
@@ -12,7 +13,7 @@ use glam::{EulerRot, Mat3, Quat, Vec2, Vec3};
 
 use crate::dust::Dust;
 use crate::gpu::{OrJs, Result};
-use crate::grains::Grains;
+use crate::grains::{Grain, Grains};
 use crate::materials::Materials;
 use crate::props::{self, Model};
 use crate::protocol::{Controls, Sound};
@@ -30,8 +31,8 @@ struct Tool {
     period: f32,
     /// How far the blade pushes forward through the sand.
     push: f32,
-    /// How far away the sand lands.
-    toss: f32,
+    /// How far from the hole the sand is poured out.
+    aside: f32,
     /// Sizes of the movements in the air, relative to the shovel's.
     reach: f32,
     /// Flying grains per stroke.
@@ -43,27 +44,27 @@ struct Tool {
 const TOOLS: [Tool; 3] = [
     Tool {
         model: props::shovel,
-        tip: -0.74,
-        radius: 0.27,
-        depth: 0.17,
-        period: 1.3,
+        tip: -0.77,
+        radius: 0.225,
+        depth: 0.215,
+        period: 1.65,
         push: 0.24,
-        toss: 1.45,
+        aside: 1.2,
         reach: 1.0,
-        grains: 950,
-        heap: Vec3::new(0.1, 0.15, 0.085),
+        grains: 1500,
+        heap: Vec3::new(0.135, 0.18, 0.13),
     },
     Tool {
         model: props::trowel,
         tip: -0.25,
-        radius: 0.15,
-        depth: 0.08,
-        period: 0.78,
-        push: 0.13,
-        toss: 0.7,
+        radius: 0.115,
+        depth: 0.075,
+        period: 1.15,
+        push: 0.12,
+        aside: 0.56,
         reach: 0.55,
-        grains: 300,
-        heap: Vec3::new(0.042, 0.075, 0.035),
+        grains: 480,
+        heap: Vec3::new(0.047, 0.08, 0.045),
     },
     Tool {
         model: props::brush,
@@ -72,7 +73,7 @@ const TOOLS: [Tool; 3] = [
         depth: 0.02,
         period: 0.62,
         push: 0.0,
-        toss: 0.3,
+        aside: 0.3,
         reach: 0.55,
         grains: 90,
         heap: Vec3::ZERO,
@@ -81,30 +82,32 @@ const TOOLS: [Tool; 3] = [
 const BRUSH: usize = 2;
 
 const REACH: f32 = 3.0;
-/// Clumps that carry the thrown sand to where it lands.
-const CLUMPS: usize = 44;
+/// Clumps that carry the poured sand to where it lands.
+const CLUMPS: usize = 90;
+/// Lumps that hold together and tumble down the heap.
+const CLODS: usize = 46;
 
 // The parts of a stroke, as shares of its period.
-const TOUCH: f32 = 0.17;
-const STAB: f32 = 0.27;
-const CUT: f32 = 0.45;
-const LIFTED: f32 = 0.62;
-const SWUNG: f32 = 0.74;
-const FOLLOWED: f32 = 0.84;
-/// While the sand leaves the blade.
-const THROW: std::ops::Range<f32> = 0.675..0.755;
+const TOUCH: f32 = 0.13;
+const STAB: f32 = 0.21;
+const CUT: f32 = 0.38;
+const LIFTED: f32 = 0.52;
+const CARRIED: f32 = 0.65;
+const TIPPED: f32 = 0.79;
+const EMPTY: f32 = 0.89;
+/// While the sand slides off the blade.
+const POUR: std::ops::Range<f32> = 0.70..0.87;
 
 struct Stroke {
     time: f32,
     at: Vec3,
     forward: Vec2,
-    /// Where the load is thrown.
-    target: Vec2,
+    /// Where the load is poured out.
+    dump: Vec2,
     side: f32,
     cut: f32,
-    thrown: f32,
-    /// Cubic metres on the blade.
-    load: f32,
+    poured: f32,
+    gathered: f32,
     spilled: f32,
 }
 
@@ -140,6 +143,8 @@ pub struct Toolbelt {
     hands: Vec<Hand>,
     heap: Hand,
     stroke: Option<Stroke>,
+    /// The heap being built, so every load goes to the same place.
+    dump: Option<Vec2>,
     raise: f32,
     aim: Option<Vec3>,
     /// The view's own movement, as angles (pitch, roll) and their speeds.
@@ -185,6 +190,7 @@ impl Toolbelt {
             hands,
             heap,
             stroke: None,
+            dump: None,
             raise: 0.0,
             aim: None,
             kick: Vec2::ZERO,
@@ -263,7 +269,7 @@ impl Toolbelt {
                 if index == BRUSH {
                     pose = self.sweep(tool, &mut stroke, before, rest, world);
                 } else {
-                    pose = swing(tool, &stroke, look, rest);
+                    pose = swing(tool, &stroke, look, rest, world.sand);
                     self.dig(tool, &mut stroke, before, pose, world);
                     heap = heap_on(tool, &stroke, pose);
                 }
@@ -292,27 +298,37 @@ impl Toolbelt {
 
     fn begin(&mut self, tool: &Tool, look: Look, at: Vec3) -> Stroke {
         let forward = -Vec2::new(look.yaw.sin(), look.yaw.cos());
-        // To the right and a little ahead, never quite the same place
-        let turn = self.rng.range(0.95, 1.3);
-        let target = Vec2::new(at.x, at.z)
-            + Vec2::from_angle(turn).rotate(forward) * tool.toss * self.rng.range(0.9, 1.12);
+        let here = Vec2::new(at.x, at.z);
+        // Keep adding to the same heap while it is handy; otherwise start one,
+        // to the right, or more ahead where the screen is narrow
+        let handy = |dump: &Vec2| {
+            let to = *dump - here;
+            let away = to.length() / tool.aside;
+            (0.72..1.5).contains(&away) && to.dot(-forward.perp()) > -0.2 * tool.aside
+        };
+        let dump = self.dump.filter(handy).unwrap_or_else(|| {
+            let turn = 0.5 + 1.05 * (look.aspect / 1.3).min(1.0);
+            here + Vec2::from_angle(turn).rotate(forward) * tool.aside
+        });
+        self.dump = Some(dump);
         // Nobody hits the same spot twice
         let miss = self.rng.disc() * tool.radius * 0.35;
         Stroke {
             time: 0.0,
             at: at + Vec3::new(miss.x, 0.0, miss.y),
             forward: Vec2::from_angle(self.rng.range(-0.25, 0.25)).rotate(forward),
-            target,
+            dump: dump + self.rng.disc() * 0.13 * tool.reach,
             side: if self.rng.next() < 0.5 { -1.0 } else { 1.0 },
             cut: 0.0,
-            thrown: 0.0,
-            load: 0.0,
+            poured: 0.0,
+            gathered: 0.0,
             spilled: 0.0,
         }
     }
 
     fn dig(&mut self, tool: &Tool, stroke: &mut Stroke, before: f32, pose: Pose, world: &mut World) {
-        let passed = |t: f32| before < t && stroke.time >= t;
+        let time = stroke.time;
+        let passed = |t: f32| before < t && time >= t;
         let ground = Vec2::new(stroke.at.x, stroke.at.z);
         let size = tool.reach;
 
@@ -343,66 +359,97 @@ impl Toolbelt {
                 radius: tool.radius * (0.82 + 0.3 * (along * PI).sin()),
                 amount: tool.depth * part,
             });
-            stroke.load += bowl(tool.radius, tool.depth * part);
             stroke.cut = cut;
         }
 
-        // On the way up it loses a little over the edges
-        if stroke.time > CUT && stroke.time < SWUNG {
-            let due = ((stroke.time - CUT) / (SWUNG - CUT)).min(1.0);
-            let count = (due * 70.0 * size) as usize - (stroke.spilled * 70.0 * size) as usize;
-            let volume = bowl(tool.radius, tool.depth) * 0.1 / (70.0 * size);
-            for _ in 0..count {
-                let edge = Vec3::new(self.rng.range(-1.0, 1.0) * tool.heap.x, 0.01, self.rng.next() * tool.heap.y * 2.0);
-                let drift = self.rng.disc() * 0.25;
-                world.grains.throw(
-                    pose.tip + pose.turn * edge,
-                    Vec3::new(drift.x, -0.1, drift.y),
-                    self.rng.range(0.002, 0.007),
-                    volume,
-                );
+        let due = |total: f32, from: f32, to: f32| (to * total) as usize - (from * total) as usize;
+        let blade = |x: f32, y: f32, z: f32| {
+            pose.tip + pose.turn * Vec3::new(x * tool.heap.x, y * tool.heap.z, z * tool.heap.y)
+        };
+
+        // The sand ahead of the blade breaks up and runs onto it
+        if cut > stroke.gathered {
+            let across = stroke.forward.perp();
+            for _ in 0..due(420.0 * size.sqrt(), stroke.gathered, cut) {
+                let out = self.rng.disc();
+                let from = ground
+                    + stroke.forward * (tool.push * (cut - 0.2) + tool.radius * (0.35 + 0.5 * out.x.abs()))
+                    + across * out.y * tool.radius * 0.85;
+                let from = Vec3::new(from.x, world.sand.height(from) + 0.01, from.y);
+                let onto = blade(self.rng.range(-0.7, 0.7), 0.7 * cut, self.rng.range(0.6, 1.6));
+                let life = self.rng.range(0.13, 0.26) * size.sqrt();
+                world.grains.add(Grain {
+                    position: from,
+                    velocity: (onto - from) / life + Vec3::Y * 4.9 * life,
+                    size: self.rng.range(0.0025, 0.008) * size.sqrt(),
+                    life,
+                    ..Grain::default()
+                });
             }
-            stroke.spilled = due;
+            stroke.gathered = cut;
         }
 
-        if passed(THROW.start) {
-            world.sounds.push((Sound::Toss, size));
-            self.jolt(0.12 * size, -0.3 * size);
+        // On the way it runs off the edges in little streams
+        let total = bowl(tool.radius, tool.depth);
+        if stroke.time > CUT && stroke.poured == 0.0 {
+            let done = ((stroke.time - CUT) / (POUR.start - CUT)).min(1.0);
+            let done = 1.0 - (1.0 - done).powi(2);
+            let count = 300.0 * size;
+            for _ in 0..due(count, stroke.spilled, done) {
+                let side = if self.rng.next() < 0.5 { -1.0 } else { 1.0 };
+                let drift = self.rng.disc() * 0.12;
+                world.grains.throw(
+                    blade(side * self.rng.range(0.8, 1.0), 0.05, self.rng.range(0.1, 1.8)),
+                    Vec3::new(drift.x, -0.1, drift.y),
+                    self.rng.range(0.002, 0.007),
+                    total * 0.12 / count,
+                );
+            }
+            stroke.spilled = done;
         }
-        let thrown = ((stroke.time - THROW.start) / (THROW.end - THROW.start)).clamp(0.0, 1.0);
-        let steps = |total: usize| (thrown * total as f32) as usize - (stroke.thrown * total as f32) as usize;
-        let away = (stroke.target - ground).normalize_or(Vec2::X);
-        let clumps = steps(CLUMPS);
-        for i in 0..clumps + steps(tool.grains) {
-            // Loosely gathered along the throw: some falls short, some flies on
-            let long = (self.rng.next() + self.rng.next() + self.rng.next() - 1.5) * 0.4 * tool.toss;
-            let wide = (self.rng.next() + self.rng.next() - 1.0) * 0.24 * tool.toss;
-            let to = stroke.target + away * long + away.perp() * wide;
-            let from = pose.tip
-                + pose.turn
-                    * Vec3::new(self.rng.range(-1.0, 1.0) * tool.heap.x, 0.02, self.rng.next() * tool.heap.y * 1.8);
-            let fall = world.sand.height(to) - from.y;
-            let time = (0.5 + 0.12 * long) * size.sqrt() * self.rng.range(0.92, 1.1);
-            let run = (to - Vec2::new(from.x, from.z)) / time;
-            let up = (fall + 0.5 * 9.8 * time * time) / time;
-            let clump = i < clumps;
-            let (grain, volume) = if clump {
-                let carried = bowl(tool.radius, tool.depth) * 0.9 / CLUMPS as f32;
-                (self.rng.range(0.004, 0.009) * size.sqrt(), carried)
-            } else {
-                (self.rng.range(0.0018, 0.0055), 0.0)
-            };
-            world.grains.throw(from, Vec3::new(run.x, up, run.y), grain, volume);
+
+        // Tipped over, the load slides off the lower edge and falls
+        let poured = ((stroke.time - POUR.start) / (POUR.end - POUR.start)).clamp(0.0, 1.0);
+        let poured = poured * poured * (3.0 - 2.0 * poured);
+        if poured > stroke.poured {
+            if stroke.poured == 0.0 {
+                world.sounds.push((Sound::Toss, size));
+                self.jolt(0.10 * size, -0.22 * size);
+            }
+            let edge = pose.turn * Vec3::X;
+            let low = if edge.y < 0.0 { 1.0 } else { -1.0 };
+            let off = edge * low * 0.5 * size.sqrt();
+            let clumps = due(CLUMPS as f32, stroke.poured, poured);
+            let clods = due(CLODS as f32 * size.sqrt(), stroke.poured, poured);
+            for i in 0..clumps + clods + due(tool.grains as f32, stroke.poured, poured) {
+                let start = blade(low * self.rng.range(0.55, 1.05), 0.08 + 0.5 * self.rng.next(), self.rng.range(0.15, 1.7));
+                let stray = Vec3::new(self.rng.range(-1.0, 1.0), self.rng.range(-0.8, 0.5), self.rng.range(-1.0, 1.0));
+                let velocity = off * self.rng.range(0.4, 1.2) + stray * 0.17 * size.sqrt();
+                let (grain, volume, clod) = if i < clumps {
+                    (self.rng.range(0.006, 0.014), total * 0.88 / CLUMPS as f32, false)
+                } else if i < clumps + clods {
+                    (self.rng.range(0.009, 0.026), 0.0, true)
+                } else {
+                    (self.rng.range(0.003, 0.010), 0.0, false)
+                };
+                world.grains.add(Grain {
+                    position: start,
+                    velocity,
+                    size: grain * size.sqrt(),
+                    life: if clod { self.rng.range(7.0, 16.0) } else { 2.0 },
+                    volume,
+                    clod,
+                    ..Grain::default()
+                });
+            }
+            let y = world.sand.height(stroke.dump);
+            for _ in 0..due(3.0, stroke.poured, poured) {
+                let out = self.rng.disc() * 0.35;
+                let foot = Vec3::new(stroke.dump.x, y + 0.12 * size, stroke.dump.y);
+                world.dust.puff(foot, 0.36 * size, 0.5, Vec3::new(out.x, 0.25, out.y));
+            }
+            stroke.poured = poured;
         }
-        for _ in 0..steps(4) {
-            let drift = Vec3::new(away.x, 0.25, away.y) * self.rng.range(0.5, 2.4) * size;
-            world.dust.puff(pose.tip, 0.3 * size, 0.55, drift);
-        }
-        if passed(THROW.start + 0.4 * size.sqrt() / tool.period) {
-            let y = world.sand.height(stroke.target);
-            world.dust.puff(Vec3::new(stroke.target.x, y + 0.14, stroke.target.y), 0.6 * size, 0.85, Vec3::Y * 0.15);
-        }
-        stroke.thrown = thrown;
     }
 
     /// Side to side over the ground, flicking a little sand ahead of the bristles.
@@ -441,7 +488,7 @@ impl Toolbelt {
             world.grains.throw(start, Vec3::new(run.x, up, run.y), self.rng.range(0.002, 0.005), volume);
         }
         if before < 0.25 && t >= 0.25 || before < 0.75 && t >= 0.75 {
-            let drift = Vec3::new(away.x, 0.2, away.y) * tool.toss;
+            let drift = Vec3::new(away.x, 0.2, away.y) * tool.aside;
             world.dust.puff(tip + Vec3::Y * 0.03, 0.14, 0.45, drift);
         }
         let settle = (t / 0.12).min((1.0 - t) / 0.12);
@@ -471,16 +518,27 @@ fn bowl(radius: f32, depth: f32) -> f32 {
 }
 
 /// How a digging tool moves through one stroke.
-fn swing(tool: &Tool, stroke: &Stroke, look: Look, rest: Pose) -> Pose {
+fn swing(tool: &Tool, stroke: &Stroke, look: Look, rest: Pose, sand: &Sand) -> Pose {
     let up = Vec3::Y;
     let forward = Vec3::new(stroke.forward.x, 0.0, stroke.forward.y);
     let right = forward.cross(up);
     let size = tool.reach;
-    let seen = |x: f32, y: f32, z: f32| look.eye + look.rotation * (Vec3::new(x, y, z) * size);
     let at = stroke.at;
     let deep = tool.depth * 0.8;
-
+    let ahead = Vec3::new(-look.yaw.sin(), 0.0, -look.yaw.cos());
+    let hands = look.eye + ahead * -0.3 - up * 0.72 + ahead.cross(up) * 0.3;
     let steep = up * 0.58 - forward * 0.8 + right * 0.24;
+
+    // Level over the hole, then level over the heap, then rolled over beside it
+    let lifted = at - forward * 0.05 + up * 0.30 * size;
+    let top = Vec3::new(stroke.dump.x, sand.height(stroke.dump), stroke.dump.y);
+    let away = (top - at).with_y(0.0).normalize_or(right);
+    let grip = (hands - top).with_y(0.0).normalize_or(-forward);
+    let out = grip.cross(up) * grip.cross(up).dot(away).signum();
+    let over = top - grip * tool.heap.y - out * tool.heap.x * 1.9 + up * (0.36 * size);
+    let handle = |tip: Vec3| (hands - tip).normalize();
+    let tipped = over + out * 0.03 * size - up * 0.03 * size;
+
     let keys = [
         (0.0, rest),
         (TOUCH, Pose::new(at - forward * tool.push * 0.75 + up * 0.09 * size, steep, up)),
@@ -493,9 +551,10 @@ fn swing(tool: &Tool, stroke: &Stroke, look: Look, rest: Pose) -> Pose {
                 up,
             ),
         ),
-        (LIFTED, Pose::new(seen(0.02, -0.3, -1.3), up * 0.16 - forward * 0.92 + right * 0.34, up - right * 0.12)),
-        (SWUNG, Pose::new(seen(0.62, -0.2, -1.3), up * 0.05 - forward * 0.98 - right * 0.1, up * 0.6 + right * 0.8)),
-        (FOLLOWED, Pose::new(seen(0.72, -0.2, -1.12), up * 0.0 - forward * 0.95 - right * 0.12, up * 0.25 + right)),
+        (LIFTED, Pose::new(lifted, handle(lifted) - up * 0.12, up)),
+        (CARRIED, Pose::new(over + up * 0.06 * size, handle(over) - up * 0.12, up)),
+        (TIPPED, Pose::new(tipped, handle(tipped), out - up * 0.35)),
+        (EMPTY, Pose::new(tipped + up * 0.05 * size, handle(tipped), out - up * 0.6)),
         (1.0, rest),
     ];
     let next = keys.iter().position(|(t, _)| *t > stroke.time).unwrap_or(keys.len() - 1);
@@ -505,13 +564,15 @@ fn swing(tool: &Tool, stroke: &Stroke, look: Look, rest: Pose) -> Pose {
 
 /// The load lying on the blade, while there is one.
 fn heap_on(tool: &Tool, stroke: &Stroke, pose: Pose) -> Option<Transform> {
-    let full = ((stroke.time - STAB) / (CUT - STAB)).clamp(0.0, 1.0) * (1.0 - stroke.thrown);
+    let full = ((stroke.time - STAB) / (CUT - STAB)).clamp(0.0, 1.0) * (1.0 - stroke.poured);
     if full <= 0.02 {
         return None;
     }
     let spread = full.sqrt();
+    // Sliding towards the lower edge as the blade rolls over
+    let slip = (pose.turn * Vec3::X).y * -0.35 * tool.heap.x;
     Some(Transform {
-        translation: pose.tip + pose.turn * Vec3::new(0.0, -0.012 * tool.reach, tool.heap.y * 1.05),
+        translation: pose.tip + pose.turn * Vec3::new(slip, -0.012 * tool.reach, tool.heap.y * 1.05),
         rotation: pose.turn,
         scale: Vec3::new(tool.heap.x * spread, tool.heap.z * full, tool.heap.y * spread),
     })

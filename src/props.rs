@@ -5,13 +5,15 @@ use std::f32::consts::TAU;
 use awsm_renderer::raw_mesh::RawMeshData;
 use glam::{Vec2, Vec3};
 
-/// RGB plus how metallic it is.
+/// RGB plus what it is made of (see prop_material.wgsl): 0 dull, 1 steel,
+/// 2 loose sand, 3 varnished wood. Steel uses the colour differently: how
+/// polished by use it is, how sandy, and how rusty.
 type Paint = [f32; 4];
 
-const WOOD: Paint = [0.17, 0.095, 0.05, 0.0];
-const STEEL: Paint = [0.30, 0.32, 0.34, 1.0];
-/// Loose sand: shaded with grains (see prop_material.wgsl).
-const SAND: Paint = [0.72, 0.52, 0.32, 2.0];
+const WOOD: Paint = [0.40, 0.225, 0.10, 3.0];
+const STEEL: Paint = [0.35, 0.1, 0.45, 1.0];
+/// Freshly dug sand is a little damp, so darker than the sunbaked surface.
+const SAND: Paint = [0.57, 0.385, 0.225, 2.0];
 const BRISTLE: Paint = [0.55, 0.40, 0.20, 0.0];
 
 #[derive(Default)]
@@ -19,6 +21,7 @@ pub struct Model {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
+    /// In metres: around or across, and along.
     uvs: Vec<[f32; 2]>,
     indices: Vec<u32>,
 }
@@ -38,12 +41,31 @@ impl Model {
         self.quad(corners, [normal; 4], paint);
     }
 
+    /// Sets the texture position of the newest quad.
+    fn map(&mut self, uvs: [[f32; 2]; 4]) {
+        let first = self.uvs.len() - 4;
+        self.uvs[first..].copy_from_slice(&uvs);
+    }
+
     /// A round bar along Z, thinner or thicker along the way.
     fn rod(&mut self, profile: &[(f32, f32)], paint: Paint) {
-        const SIDES: usize = 14;
+        const SIDES: usize = 24;
         let ring = |i: usize| Vec2::from_angle(i as f32 / SIDES as f32 * TAU);
-        for pair in profile.windows(2) {
+        // Slopes run smoothly from one part into the next, except at sharp edges
+        let slope = |i: usize| {
+            let (z0, r0) = profile[i];
+            let (z1, r1) = profile[i + 1];
+            ((r1 - r0) / (z0 - z1).max(0.0005)).clamp(-3.0, 3.0)
+        };
+        let joint = |part: usize, other: Option<usize>| match other {
+            Some(other) if other + 1 < profile.len() && (slope(other) - slope(part)).abs() < 0.8 => {
+                (slope(other) + slope(part)) * 0.5
+            }
+            _ => slope(part),
+        };
+        for (part, pair) in profile.windows(2).enumerate() {
             let [(z0, r0), (z1, r1)] = [pair[0], pair[1]];
+            let (s0, s1) = (joint(part, part.checked_sub(1)), joint(part, Some(part + 1)));
             for i in 0..SIDES {
                 let (a, b) = (ring(i), ring(i + 1));
                 let corners = [
@@ -52,8 +74,11 @@ impl Model {
                     (b * r1).extend(z1),
                     (a * r1).extend(z1),
                 ];
-                let normals = [a, b, b, a].map(|d| d.extend(0.0));
+                let normals = [a.extend(s0), b.extend(s0), b.extend(s1), a.extend(s1)];
                 self.quad(corners, normals, paint);
+                let turn = |i: usize| i as f32 / SIDES as f32 * TAU * 0.016;
+                let (u0, u1) = (turn(i), turn(i + 1));
+                self.map([[u0, z0], [u1, z0], [u1, z1], [u0, z1]]);
             }
         }
         for (z, r) in [profile[0], profile[profile.len() - 1]] {
@@ -66,10 +91,12 @@ impl Model {
         }
     }
 
-    /// A dished, pointed steel blade running along -Z from `z`.
+    /// A dished, pointed steel blade running along -Z from `z`, with real
+    /// thickness so its edge catches the light.
     fn blade(&mut self, width: f32, length: f32, z: f32, tip: f32, dish: f32) {
-        const ALONG: usize = 14;
-        const ACROSS: usize = 10;
+        const ALONG: usize = 20;
+        const ACROSS: usize = 16;
+        const THICK: f32 = 0.0035;
         let point = |i: usize, j: usize| {
             let v = i as f32 / ALONG as f32;
             let u = j as f32 / ACROSS as f32 * 2.0 - 1.0;
@@ -86,8 +113,33 @@ impl Model {
         for i in 0..ALONG {
             for j in 0..ACROSS {
                 let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
-                self.quad(at.map(|(i, j)| point(i, j)), at.map(|(i, j)| normal(i, j)), STEEL);
+                // Digging polishes the end and the rim; sand clings further up
+                let paint = |(i, j): (usize, usize)| {
+                    let v = i as f32 / ALONG as f32;
+                    let u = (j as f32 / ACROSS as f32 * 2.0 - 1.0).abs();
+                    let worn = (v * v * 0.85 + u.powi(6) * 0.5).min(1.0);
+                    [worn, 0.75 * (1.0 - u * u) * (1.0 - (v - 0.45).abs()), 0.75 * (1.0 - v).powi(3), 1.0]
+                };
+                let corners = at.map(|(i, j)| point(i, j));
+                let normals = at.map(|(i, j)| normal(i, j));
+                for side in [1.0, -1.0] {
+                    let moved = [0, 1, 2, 3].map(|k| corners[k] + normals[k] * THICK * 0.5 * side);
+                    self.quad(moved, normals.map(|n| n * side), STEEL);
+                    self.map(corners.map(|c| [c.x, c.z]));
+                    let first = self.colors.len() - 4;
+                    self.colors[first..].copy_from_slice(&at.map(paint));
+                }
             }
+        }
+        // The rim: down one side, around the end and back up
+        let mut rim: Vec<(usize, usize)> = (0..=ALONG).map(|i| (i, 0)).collect();
+        rim.extend((1..=ACROSS).map(|j| (ALONG, j)));
+        rim.extend((0..ALONG).rev().map(|i| (i, ACROSS)));
+        rim.push((0, 0));
+        for pair in rim.windows(2) {
+            let [a, b] = [pair[0], pair[1]].map(|(i, j)| (point(i, j), normal(i, j) * THICK * 0.5));
+            self.flat([a.0 + a.1, b.0 + b.1, b.0 - b.1, a.0 - a.1], [0.95, 0.0, 0.0, 1.0]);
+            self.map([a.0, b.0, b.0, a.0].map(|c| [c.x, c.z]));
         }
     }
 
@@ -105,7 +157,13 @@ impl Model {
 
     pub fn mesh(self) -> RawMeshData {
         RawMeshData {
-            tangents: Some(vec![[1.0, 0.0, 0.0, 1.0]; self.positions.len()]),
+            // Along the tool: the direction of wood grain and scratches
+            tangents: Some(
+                self.normals
+                    .iter()
+                    .map(|n| if n[2].abs() > 0.9 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] })
+                    .collect(),
+            ),
             uv_sets: vec![self.uvs],
             normals: Some(self.normals),
             colors: (!self.colors.is_empty()).then_some(self.colors),
@@ -121,32 +179,65 @@ impl Model {
 
 pub fn shovel() -> Model {
     let mut m = Model::default();
-    m.rod(&[(0.72, 0.018), (-0.36, 0.016)], WOOD);
-    m.rod(&[(-0.32, 0.021), (-0.44, 0.019), (-0.52, 0.009)], STEEL);
-    m.blade(0.2, 0.29, -0.45, 0.5, 0.028);
+    m.rod(
+        &[(1.22, 0.008), (1.216, 0.015), (1.205, 0.0185), (0.4, 0.0175), (0.0, 0.0165), (-0.36, 0.0175)],
+        WOOD,
+    );
+    // The socket, with a rolled collar and a rivet, running out onto the blade
+    m.rod(
+        &[
+            (-0.262, 0.0195),
+            (-0.266, 0.0225),
+            (-0.278, 0.0225),
+            (-0.282, 0.0205),
+            (-0.4, 0.019),
+            (-0.5, 0.012),
+            (-0.58, 0.003),
+        ],
+        STEEL,
+    );
+    m.block(Vec3::new(0.0, 0.0205, -0.32), Vec3::new(0.008, 0.004, 0.008), [0.7, 0.0, 0.2, 1.0]);
+    m.blade(0.27, 0.35, -0.42, 0.55, 0.045);
     m
 }
 
 pub fn trowel() -> Model {
     let mut m = Model::default();
-    m.rod(&[(0.12, 0.012), (0.09, 0.018), (0.03, 0.014), (-0.015, 0.016)], WOOD);
-    m.rod(&[(-0.01, 0.007), (-0.09, 0.006)], STEEL);
-    m.blade(0.085, 0.17, -0.08, 0.95, 0.006);
+    m.rod(
+        &[
+            (0.125, 0.004),
+            (0.122, 0.010),
+            (0.112, 0.0145),
+            (0.09, 0.017),
+            (0.06, 0.0165),
+            (0.03, 0.0135),
+            (0.005, 0.0135),
+            (-0.012, 0.0155),
+        ],
+        WOOD,
+    );
+    m.rod(&[(-0.008, 0.0165), (-0.022, 0.0165), (-0.026, 0.007), (-0.07, 0.0055), (-0.12, 0.002)], STEEL);
+    m.blade(0.092, 0.175, -0.075, 0.95, 0.009);
     m
 }
 
 pub fn brush() -> Model {
     let mut m = Model::default();
-    m.rod(&[(0.2, 0.008), (0.1, 0.013), (-0.02, 0.011), (-0.07, 0.014)], WOOD);
+    m.rod(
+        &[(0.2, 0.004), (0.197, 0.0075), (0.16, 0.0105), (0.1, 0.0125), (0.03, 0.0095), (-0.03, 0.0105), (-0.07, 0.014)],
+        WOOD,
+    );
     m.block(Vec3::new(0.0, 0.0, -0.085), Vec3::new(0.085, 0.026, 0.035), STEEL);
-    for i in 0..9 {
-        let x = (i as f32 - 4.0) * 0.0098;
+    // Two rows of tufts, no two quite alike
+    for i in 0..34 {
+        let x = (i as f32 / 2.0 - 8.25) * 0.0049;
+        let y = if i % 2 == 0 { -0.0048 } else { 0.0048 };
         let tint = 0.85 + 0.3 * ((i * 7 % 5) as f32 / 4.0);
         let paint = [BRISTLE[0] * tint, BRISTLE[1] * tint, BRISTLE[2] * tint, 0.0];
         let reach = 0.078 + 0.006 * ((i * 3 % 4) as f32 / 3.0);
         m.block(
-            Vec3::new(x, 0.0, -0.1 - reach * 0.5),
-            Vec3::new(0.0088, 0.02, reach),
+            Vec3::new(x, y, -0.1 - reach * 0.5),
+            Vec3::new(0.0044, 0.0088, reach),
             paint,
         );
     }
@@ -174,6 +265,19 @@ pub fn sherd(variant: usize) -> Model {
         }
         m.flat([lift(a, 0.006), lift(b, 0.006), lift(b, -0.006), lift(a, -0.006)], edge);
     }
+    m
+}
+
+/// Half a stork: one wing and half the body, wing along +X, head towards -Z.
+pub fn wing() -> Model {
+    let mut m = Model::default();
+    let (white, black) = ([0.85, 0.82, 0.78, 0.0], [0.03, 0.03, 0.035, 0.0]);
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    m.flat([at(0.0, 0.0, -0.2), at(0.0, 0.0, 0.2), at(0.45, 0.07, 0.16), at(0.45, 0.07, -0.24)], white);
+    m.flat([at(0.45, 0.07, -0.24), at(0.45, 0.07, 0.16), at(1.0, 0.1, 0.12), at(0.92, 0.1, -0.14)], black);
+    m.flat([at(0.0, 0.0, 0.2), at(0.0, 0.0, 0.32), at(0.45, 0.07, 0.26), at(0.45, 0.07, 0.16)], black);
+    m.flat([at(0.0, 0.0, -0.75), at(0.0, 0.0, -0.2), at(0.1, 0.0, -0.1), at(0.035, 0.0, -0.45)], white);
+    m.flat([at(0.0, 0.0, -0.2), at(0.0, 0.0, 0.5), at(0.08, 0.0, 0.42), at(0.1, 0.0, -0.1)], white);
     m
 }
 

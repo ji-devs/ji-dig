@@ -27,9 +27,12 @@ Pushing to `main` deploys to GitHub Pages.
 - `sand.rs` and `shaders/sim.wgsl` simulate the sand on the GPU in 2 cm cells,
   9.6 m around the player. Loose sand slides until it rests at about 32 degrees;
   packed sand stands steeper. The latest 41 m around the player are remembered.
-- `tools.rs` moves the tools: a stroke cuts the sand, carries it and throws it.
+- `tools.rs` moves the tools: a stroke cuts the sand, carries it and pours it.
   `grains.rs` are the flying grains; some carry the dug sand and add it to the
   ground where they land. `dust.rs` draws the dust.
+- `shaders/prop_material.wgsl` shades wood, steel and loose sand;
+  `shaders/sky_material.wgsl` draws the moving clouds, whose shadows cross the
+  sand (`atmosphere.wgsl`). `birds.rs` are the storks.
 - `audio.rs` makes all sounds from filtered noise, so there are no sound files.
 - `terrain.rs`, `shaders/bake.wgsl` and `shaders/terrain_vertex.wgsl` draw the
   ground as nested rings, finest near the player.

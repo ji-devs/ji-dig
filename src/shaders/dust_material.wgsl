@@ -13,5 +13,5 @@ let alpha = min(input.material.fade * thick * 0.8, 0.5);
 // Bright where thin or facing the sun, shaded underneath
 let through = pow(max(dot(-input.surface_to_camera, SUN), 0.0), 6.0);
 let light = mix(0.72, 1.12, clamp(0.5 + 0.35 * at.y - 0.35 * at.x + (0.5 - swirl) * 0.9, 0.0, 1.0));
-let color = vec3<f32>(1.0, 0.75, 0.49) * (light + 0.9 * through);
+let color = vec3<f32>(1.0, 0.75, 0.49) * (light + 0.9 * through) * (0.35 + 0.65 * cloud_shade(input.world_position.xz, time));
 return TransparentShadingOutput(vec4<f32>(haze(color, input.world_position, eye, time) * alpha, alpha));

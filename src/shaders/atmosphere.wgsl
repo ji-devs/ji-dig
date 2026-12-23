@@ -78,3 +78,31 @@ fn wind_ripples(p: vec2<f32>) -> vec4<f32> {
     let slope = -sin(skewed) * (1.0 + 0.5 * cos(phase));
     return vec4<f32>(normalize(run + 0.0001) * slope, cos(skewed), smoothstep(0.1, 0.65, settled));
 }
+
+/// How thick the low clouds are, 0..1, over a point on their flat layer.
+fn cloud_density(at: vec2<f32>, time: f32) -> f32 {
+    let p = at + vec2<f32>(0.0145, 0.0080) * time;
+    let boil = time * 0.011;
+    let warp = grain4(p * 0.8 + boil, 46.0).xy - 0.5;
+    let q = p + warp * 0.55;
+    let shape = grain4(q * 0.72, 47.0).x * 0.60 + grain4(q * 1.55 - boil, 48.0).y * 0.40;
+    var puffs = 0.0;
+    var size = 3.4;
+    var weight = 0.5;
+    var r = q;
+    for (var i = 0; i < 4; i = i + 1) {
+        // Billows: bright round tops between narrow creases
+        puffs = puffs + weight * (1.0 - abs(grain4(r * size + boil * f32(i + 2), 49.0 + f32(i)).z * 2.0 - 1.0));
+        r = vec2<f32>(0.8 * r.x - 0.6 * r.y, 0.6 * r.x + 0.8 * r.y);
+        size = size * 2.1;
+        weight = weight * 0.52;
+    }
+    return smoothstep(0.57, 1.0, shape + (puffs - 0.42) * 0.32);
+}
+
+/// Sunlight left where cloud shadows drift over the desert.
+fn cloud_shade(p: vec2<f32>, time: f32) -> f32 {
+    let q = (p + vec2<f32>(5.2, 2.9) * time) * 0.0125;
+    let n = grain4(q, 61.0).x * 0.62 + grain4(q * 2.3 + time * 0.004, 62.0).y * 0.38;
+    return 1.0 - 0.42 * smoothstep(0.56, 0.74, n);
+}

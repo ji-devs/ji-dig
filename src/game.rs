@@ -24,6 +24,7 @@ use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use wasm_bindgen::prelude::*;
 use web_sys::{DedicatedWorkerGlobalScope, MessageEvent, OffscreenCanvas};
 
+use crate::birds::Birds;
 use crate::dust::Dust;
 use crate::finds::Finds;
 use crate::gpu::{OrJs, Result};
@@ -76,6 +77,7 @@ struct Game {
     tools: Toolbelt,
     grains: Grains,
     dust: Dust,
+    birds: Birds,
     /// Sand landing lately, for its sound.
     patter: f32,
     finds: Finds,
@@ -119,6 +121,7 @@ impl Game {
         let finds = Finds::new(&mut renderer, &materials, &mut rng)?;
         let grains = Grains::new(&mut renderer, &materials)?;
         let dust = Dust::new(&mut renderer, &materials)?;
+        let birds = Birds::new(&mut renderer, &materials, &mut rng)?;
         let tools = Toolbelt::new(&mut renderer, &materials, rng)?;
 
         let sky = renderer.transforms.insert(sky_transform(Vec3::ZERO), None);
@@ -154,7 +157,7 @@ impl Game {
         terrain.prepare(&renderer, &sand).await?;
         sand.steps_per_second = steps_per_second(lite);
         let player = Player::new(&sand);
-        Ok(Self { renderer, sand, terrain, player, tools, grains, dust, patter: 0.0, finds, sun, sky })
+        Ok(Self { renderer, sand, terrain, player, tools, grains, dust, birds, patter: 0.0, finds, sun, sky })
     }
 
     /// Everything but the drawing itself.
@@ -190,6 +193,7 @@ impl Game {
             post(&ToPage::Sound { sound, power });
         }
         let ground = self.ground();
+        self.birds.update(&mut self.renderer, dt, ground)?;
         for found in self.finds.update(&mut self.renderer, ground, &self.sand)? {
             post(&found);
         }

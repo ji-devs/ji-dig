@@ -40,17 +40,24 @@ albedo = mix(albedo, vec3<f32>(0.63, 0.365, 0.19), 0.45 * smoothstep(0.45, 0.95,
 albedo = albedo * (1.0 + 0.09 * ripples.z);
 albedo = mix(albedo, albedo * vec3<f32>(0.93, 0.90, 0.86), disturbed);
 albedo = mix(albedo, vec3<f32>(0.37, 0.235, 0.13), damp * 0.85);
+// Thrown-up sand comes from below: darker, and patchy where it dried or slid
+let dug = smoothstep(0.012, 0.07, surface.w + (lumps.x - 0.5) * 0.03 + (clods.z - 0.5) * 0.02 * see_clods);
+albedo = mix(albedo, vec3<f32>(0.565, 0.38, 0.22) * (0.88 + 0.24 * lumps.w), dug * 0.8);
 albedo = albedo * (1.0 + (grains.y - 0.5) * 0.2 * see_grains + (specks.y - 0.5) * 0.13 * see_specks + (clods.y - 0.5) * 0.05 * disturbed * see_clods);
 
 var tilt = -heights.zw - ripples.xy * 0.2;
 tilt = tilt + (lumps.zw - 0.5) * 0.05 + (patches.zw - 0.5) * 0.05;
-tilt = tilt + (clods.zw - 0.5) * (0.02 + 0.07 * disturbed) * see_clods;
-tilt = tilt + (specks.zw - 0.5) * (0.07 + 0.13 * disturbed) * see_specks;
+// Heaps are lumpy: clods, small slips and hollows
+let slips = grain4(p * 8.5 + lumps.xy * 1.3, 9.0);
+let crumbs = grain4(p * 19.0 + slips.xy, 10.0);
+tilt = tilt + ((slips.zw - 0.5) * 0.42 + (crumbs.zw - 0.5) * 0.34 * (1.0 - smoothstep(0.3, 1.2, width * 19.0))) * dug;
+tilt = tilt + (clods.zw - 0.5) * (0.02 + 0.13 * disturbed) * see_clods;
+tilt = tilt + (specks.zw - 0.5) * (0.07 + 0.09 * disturbed) * see_specks;
 tilt = tilt + (grains.zw - 0.5) * (0.16 + 0.1 * disturbed) * see_grains;
 let n = normalize(vec3<f32>(tilt.x, 1.0, tilt.y));
 
 let v = input.surface_to_camera;
-let lit = material_pixel_light_shadow(input, 0u);
+let lit = material_pixel_light_shadow(input, 0u) * cloud_shade(p, time);
 let toward = dot(n, SUN);
 // Light seeps between the grains: the edge of shade is soft and warm
 let facing = max(toward, 0.0) + 0.09 * max(1.0 - abs(toward) * 2.5, 0.0);
@@ -73,7 +80,7 @@ let across = dot(p, vec2<f32>(-0.4817, 0.8763));
 let veil = grain4(vec2<f32>(along * 0.22 - time * 1.15, across * 1.5 + 0.5 * sin(along * 0.4 - time * 0.6)), 6.0).x
     * grain4(vec2<f32>(along * 0.07 - time * 0.42, across * 0.16), 7.0).y;
 let drift = smoothstep(0.36, 0.72, veil) * smoothstep(3.0, 14.0, dist) * (1.0 - max(dot(n, v), 0.0) * 0.8);
-color = mix(color, vec3<f32>(0.80, 0.60, 0.39) * (0.55 + 0.75 * lit), drift * 0.2);
+color = mix(color, vec3<f32>(0.80, 0.60, 0.39) * (0.55 + 0.75 * lit), drift * 0.32);
 
 // Where the tool will bite
 let mark = material_sample_heights(m, vec2<f32>(2.5, 0.5) / {TEX});

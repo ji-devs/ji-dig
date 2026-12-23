@@ -10,7 +10,7 @@ const WORLD: i32 = WORLD_MASK + 1;
 
 const REPOSE: f32 = 0.60;      // slope of a resting heap of dry sand, about 32 degrees
 const FLOW: f32 = 0.075;       // share of the excess that moves per step and neighbour
-const CREEP: f32 = 0.0009;     // share that evens out even on gentle slopes, so heaps end up smooth
+const CREEP: f32 = 0.0004;     // share that evens out even on gentle slopes, so heaps end up smooth
 const MAX_DEPTH: f32 = -2.2;
 
 const OP_SCOOP: u32 = 0u;
