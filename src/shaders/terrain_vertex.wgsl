@@ -1,7 +1,7 @@
 // Grid vertices take their height from the ring's texture. Towards the outer
 // edge, odd vertices slide onto the next ring's coarser surface: no cracks.
 let texel = 1.0 / {TEX};
-let grid = round((input.uv[0] * {TEX} - 8.5) * 0.5);
+let grid = input.position.xz;
 let center = material_sample_heights(input.material, vec2<f32>(0.5, 0.5) * texel).xy;
 let here = material_sample_heights(input.material, input.uv[0]);
 let off = abs(grid - center) / {MORPH_END};

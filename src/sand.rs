@@ -9,12 +9,13 @@ use awsm_renderer::core::buffers::BufferUsage;
 use awsm_renderer::core::command::compute_pass::ComputePassEncoder;
 use awsm_renderer::core::command::CommandEncoder;
 use awsm_renderer::core::renderer::AwsmRendererWebGpu;
+use awsm_renderer::profiling::GpuTimestamps;
 use glam::{IVec2, Vec2};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{GpuBindGroup, GpuBuffer, GpuComputePipeline};
 
 use crate::dunes::dune_height;
-use crate::gpu::{buffer, fill, float, whole, OrJs, Program, Result, Slot, Words, DUNES_WGSL};
+use crate::gpu::{begin_pass, buffer, fill, float, whole, OrJs, Program, Result, Slot, Words, DUNES_WGSL};
 
 /// Metres per sand cell.
 pub const CELL: f32 = 0.02;
@@ -224,7 +225,13 @@ impl Sand {
     }
 
     /// Records this frame's simulation.
-    pub fn update(&mut self, encoder: &CommandEncoder, center: Vec2, dt: f32) -> Result<Moved> {
+    pub fn update(
+        &mut self,
+        encoder: &CommandEncoder,
+        timing: Option<&GpuTimestamps>,
+        center: Vec2,
+        dt: f32,
+    ) -> Result<Moved> {
         let cell = (center / CELL).floor().as_ivec2();
         let snap = |size: i32, by: i32| {
             IVec2::new(cell.x.div_euclid(by), cell.y.div_euclid(by)) * by - size / 2
@@ -280,7 +287,7 @@ impl Sand {
                     .or_js("sand ops")?;
             }
 
-            let pass = encoder.begin_compute_pass(None);
+            let pass = begin_pass(encoder, timing, "Sand");
             let run = |pipeline: &GpuComputePipeline, side: usize, groups: i32| -> Result<()> {
                 dispatch(&pass, pipeline, &self.binds[side], groups as u32)
             };

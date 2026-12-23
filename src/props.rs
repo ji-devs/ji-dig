@@ -166,7 +166,7 @@ impl Model {
             ),
             uv_sets: vec![self.uvs],
             normals: Some(self.normals),
-            colors: (!self.colors.is_empty()).then_some(self.colors),
+            colors: Some(self.colors),
             positions: self.positions,
             indices: self.indices,
             skin: None,
@@ -314,14 +314,12 @@ pub fn heap() -> Model {
     m
 }
 
-/// A unit square facing +Z. Without vertex colours: in the transparent pass,
-/// awsm-renderer 0.48 mixes up colours and UVs on meshes that have both.
+/// A unit square facing +Z.
 pub fn billboard() -> Model {
     let mut m = Model::default();
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0f32)];
     m.flat(corners.map(|(x, y)| Vec3::new(x, y, 0.0) * 0.5), [1.0; 4]);
     m.uvs = corners.map(|(x, y)| [x * 0.5 + 0.5, y * 0.5 + 0.5]).to_vec();
-    m.colors.clear();
     m
 }
 

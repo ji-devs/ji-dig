@@ -218,7 +218,7 @@ impl Game {
     fn compute(&mut self, dt: f32) -> Result<()> {
         let encoder = self.renderer.gpu.create_command_encoder(Some("Sand"));
         let center = self.ground();
-        let moved = self.sand.update(&encoder, center, dt)?;
+        let moved = self.sand.update(&encoder, self.renderer.app_gpu_timing(), center, dt)?;
         let marker = self.tools.marker();
         self.terrain
             .update(&mut self.renderer, &encoder, &self.sand, &moved, center, marker)?;

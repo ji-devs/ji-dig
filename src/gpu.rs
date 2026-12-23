@@ -7,11 +7,14 @@ use awsm_renderer::core::bind_groups::{
     BindGroupLayoutResource, BindGroupResource, BufferBindingLayout, BufferBindingType,
 };
 use awsm_renderer::core::buffers::{BufferBinding, BufferDescriptor, BufferUsage};
+use awsm_renderer::core::command::compute_pass::{ComputePassDescriptor, ComputePassEncoder};
+use awsm_renderer::core::command::CommandEncoder;
 use awsm_renderer::core::error::AwsmCoreError;
 use awsm_renderer::core::pipeline::layout::{PipelineLayoutDescriptor, PipelineLayoutKind};
 use awsm_renderer::core::pipeline::{ComputePipelineDescriptor, ProgrammableStage};
 use awsm_renderer::core::renderer::AwsmRendererWebGpu;
 use awsm_renderer::core::shaders::{ShaderModuleDescriptor, ShaderModuleExt};
+use awsm_renderer::profiling::GpuTimestamps;
 use wasm_bindgen::JsValue;
 use web_sys::{GpuBindGroup, GpuBindGroupLayout, GpuBuffer, GpuComputePipeline};
 
@@ -114,6 +117,20 @@ impl Program {
         self.gpu
             .create_bind_group(&BindGroupDescriptor::new(&self.layout, None, entries).into())
     }
+}
+
+/// Starts a compute pass that shows up under its own name in the GPU timings.
+/// Only for passes submitted before this frame's `render()`.
+pub fn begin_pass(
+    encoder: &CommandEncoder,
+    timing: Option<&GpuTimestamps>,
+    name: &'static str,
+) -> ComputePassEncoder {
+    encoder.begin_compute_pass(Some(
+        &ComputePassDescriptor::new(Some(name))
+            .with_timestamp_writes_opt(timing.and_then(|timing| timing.writes_for_compute(name)))
+            .into(),
+    ))
 }
 
 pub fn whole(buffer: &GpuBuffer) -> BindGroupResource<'_> {

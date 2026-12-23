@@ -3,6 +3,7 @@
 //! Compute passes fill each ring's textures with heights; a vertex hook lifts
 //! the flat grid onto them.
 
+use awsm_renderer::bounds::Aabb;
 use awsm_renderer::core::bind_groups::{
     BindGroupLayoutResource, StorageTextureAccess, StorageTextureBindingLayout,
 };
@@ -21,7 +22,7 @@ use awsm_renderer::AwsmRenderer;
 use glam::{IVec2, Quat, Vec2, Vec3};
 use web_sys::{GpuBindGroup, GpuBuffer, GpuComputePipeline};
 
-use crate::gpu::{buffer, fill, float, part, view, whole, OrJs, Program, Result, Slot, Words, DUNES_WGSL};
+use crate::gpu::{begin_pass, buffer, fill, float, part, view, whole, OrJs, Program, Result, Slot, Words, DUNES_WGSL};
 use crate::materials::Materials;
 use crate::sand::{dispatch, Moved, Sand, CELL, WORLD};
 
@@ -35,6 +36,9 @@ pub const MORPH_END: f32 = (GRID / 2 - 2) as f32;
 /// 6 m across for the first ring, about 1.5 km for the last.
 const LEVELS: usize = 9;
 const FIRST_CELL: f32 = CELL * 2.0;
+/// No ground is lower or higher than this, dug or heaped, in metres.
+const LOWEST: f32 = -6.0;
+const HIGHEST: f32 = 20.0;
 /// Rings near enough to show moving sand; the others catch up once it rests.
 const LIVE_LEVELS: usize = 3;
 const SHADOW_LEVELS: usize = 5;
@@ -100,6 +104,8 @@ impl Terrain {
             )
             .or_js("terrain sampler")?;
 
+        let size = GRID as f32;
+        let bounds = Aabb::new(Vec3::new(0.0, LOWEST, 0.0), Vec3::new(size, HIGHEST, size));
         let mut levels: Vec<Level> = Vec::new();
         for index in 0..LEVELS {
             let cell = FIRST_CELL * (1 << index) as f32;
@@ -128,6 +134,8 @@ impl Terrain {
                         })
                 }
                 .or_js("terrain mesh")?;
+                // Culling cannot see that the vertex hook lifts the flat grid
+                renderer.set_mesh_local_bounds(mesh, Some(bounds.clone())).or_js("terrain bounds")?;
                 renderer.set_mesh_hidden(mesh, !meshes.is_empty()).or_js("terrain mesh")?;
                 renderer
                     .set_mesh_shadow_flags(
@@ -268,7 +276,7 @@ impl Terrain {
         let Some(baker) = &self.baker else {
             return Ok(());
         };
-        let pass = encoder.begin_compute_pass(None);
+        let pass = begin_pass(encoder, renderer.app_gpu_timing(), "Terrain");
         for (index, level) in self.levels.iter_mut().enumerate() {
             if level.base_dirty || level.sand_dirty {
                 baker.bake(renderer, &pass, sand, index, level)?;
@@ -346,10 +354,7 @@ impl Baker {
 fn ring(hole: Option<IVec2>) -> RawMeshData {
     let side = GRID + 1;
     let points = || (0..side).flat_map(|z| (0..side).map(move |x| (x, z)));
-    let mut positions: Vec<[f32; 3]> = points().map(|(x, z)| [x as f32, 0.0, z as f32]).collect();
-    // The renderer culls by these positions, so let them span every height
-    positions[0][1] = -6.0;
-    positions[1][1] = 20.0;
+    let positions: Vec<[f32; 3]> = points().map(|(x, z)| [x as f32, 0.0, z as f32]).collect();
     let mut indices = Vec::new();
     for z in 0..GRID {
         for x in 0..GRID {
