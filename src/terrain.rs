@@ -106,7 +106,7 @@ impl Terrain {
             let mut texture = || {
                 renderer
                     .textures
-                    .add_gpu_written(TextureFormat::Rgba16float, TEX as u32, TEX as u32, sampler)
+                    .add_gpu_written(&renderer.gpu, TextureFormat::Rgba16float, TEX as u32, TEX as u32, sampler)
                     .or_js("terrain texture")
             };
             let textures = [texture()?, texture()?];

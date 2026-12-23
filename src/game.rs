@@ -134,9 +134,6 @@ impl Game {
             )
             .or_js("sun")?;
 
-        if !lite {
-            renderer.ensure_shadow_pipelines_compiled().await.or_js("shadows")?;
-        }
         let mut last = String::new();
         renderer
             .commit_load(|stats| {
@@ -212,9 +209,6 @@ impl Game {
         self.renderer
             .set_light_shadow_params(self.sun, sun_shadow(lite))
             .or_js("sun")?;
-        if !lite {
-            self.renderer.ensure_shadow_pipelines_compiled().await.or_js("shadows")?;
-        }
         self.renderer.commit_load(|_| {}).await.or_js("graphics")?;
         Ok(())
     }

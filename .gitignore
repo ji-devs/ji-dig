@@ -2,9 +2,6 @@
 target/
 dist/
 
-# Fetched by renderer-patch/fetch.sh
-vendor/
-
 # Logs
 *.log
 

@@ -11,7 +11,6 @@ It needs a browser with WebGPU.
 You need Rust and [Trunk](https://trunkrs.dev).
 
 ```sh
-./renderer-patch/fetch.sh   # once
 trunk serve --release       # http://127.0.0.1:9010/
 cargo test
 ```
@@ -33,6 +32,3 @@ Pushing to `main` deploys to GitHub Pages.
 - `dunes.rs` and `shaders/dunes.wgsl` are the same landscape for CPU and GPU:
   change them together.
 - `artifacts.rs` holds the finds and their texts.
-
-`renderer-patch/` adds textures that compute shaders can write to the renderer,
-until a renderer release has them.

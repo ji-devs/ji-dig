@@ -8,10 +8,10 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-awsm-renderer = "0.47.0"
-awsm-renderer-materials = "0.47.0"
-awsm-renderer-settings = { git = "https://github.com/awsm-fun/awsm-renderer-kit", tag = "v0.1.9", features = ["renderer", "ui"] }
-awsm-renderer-stats = { git = "https://github.com/awsm-fun/awsm-renderer-kit", tag = "v0.1.9", features = ["renderer", "ui"] }
+awsm-renderer = "0.48.0"
+awsm-renderer-materials = "0.48.0"
+awsm-renderer-settings = { git = "https://github.com/awsm-fun/awsm-renderer-kit", tag = "v0.1.10", features = ["renderer", "ui"] }
+awsm-renderer-stats = { git = "https://github.com/awsm-fun/awsm-renderer-kit", tag = "v0.1.10", features = ["renderer", "ui"] }
 
 # glam types cross the renderer's API, so this has to match its version.
 glam = "0.32"
@@ -74,11 +74,3 @@ opt-level = 3
 opt-level = "s"
 lto = true
 codegen-units = 1
-
-# GPU-written pool textures (`Textures::add_gpu_written`) are not in a renderer
-# release yet, so `renderer-patch/fetch.sh` patches them in. Once they are
-# released: bump the versions above and delete this section and that folder.
-[patch.crates-io]
-awsm-renderer = { path = "vendor/awsm-renderer/packages/crates/renderer" }
-awsm-renderer-core = { path = "vendor/awsm-renderer/packages/crates/renderer-core" }
-awsm-renderer-materials = { path = "vendor/awsm-renderer/packages/crates/materials" }

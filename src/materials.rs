@@ -23,20 +23,13 @@ pub fn sun_direction() -> Vec3 {
     Vec3::new(-0.62, 0.44, -0.65).normalize()
 }
 
-/// The renderer pastes a material's code into a function, which can't hold
-/// other functions. So close that function early and leave the last helper open
-/// for the renderer to close.
-fn with_helpers(body: &str, helpers: &str) -> String {
-    format!("{body}\n}}\n{helpers}\nfn end_of_material() {{")
-}
-
-fn fragment(body: &str) -> String {
+fn fill_constants(code: &str) -> String {
     let sun = sun_direction();
     let constants = [
         ("SUN", format!("{}, {}, {}", float(sun.x), float(sun.y), float(sun.z))),
         ("TEX", float(TEX as f32)),
     ];
-    fill(&with_helpers(body, include_str!("shaders/atmosphere.wgsl")), &constants)
+    fill(code, &constants)
 }
 
 pub struct Materials {
@@ -136,7 +129,8 @@ fn register(
     wgsl_vertex: Option<String>,
     double_sided: bool,
 ) -> Result<MaterialShaderId> {
-    let wgsl_fragment = fragment(body);
+    let wgsl_fragment = fill_constants(body);
+    let wgsl_helpers = fill_constants(include_str!("shaders/atmosphere.wgsl"));
     let hash = |text: &str| {
         let mut hasher = DefaultHasher::new();
         text.hash(&mut hasher);
@@ -149,7 +143,7 @@ fn register(
             alpha_mode: MaterialAlphaMode::Opaque,
             double_sided,
             layout_hash: hash(&format!("{layout:?}")),
-            wgsl_hash: hash(&format!("{wgsl_fragment}{wgsl_vertex:?}")),
+            wgsl_hash: hash(&format!("{wgsl_helpers}{wgsl_fragment}{wgsl_vertex:?}")),
             layout,
             wgsl_fragment,
             buffer_defaults: vec![],
@@ -166,6 +160,7 @@ fn register(
                 .union(FragmentInputs::VERTEX_COLOR),
             alpha_wgsl: None,
             wgsl_vertex,
+            wgsl_helpers: Some(wgsl_helpers),
         })
         .or_js(name)
 }
